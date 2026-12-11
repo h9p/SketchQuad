@@ -1,0 +1,17 @@
+schema_version = "1.0.0"
+
+id = "sketch_quad"
+version = "0.1.0"
+name = "SketchQuad"
+tagline = "Draw on a body and get an editable quad mesh"
+maintainer = "h9p"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+
+tags = ["Mesh", "Modeling"]
+
+[build]
+paths_exclude_pattern = ["__pycache__/", "*.pyc"]
