@@ -2,6 +2,7 @@
 
 blender --factory-startup --enable-event-simulate -p 0 0 1400 900 --python tests/run_test.py -- <output folder>
 """
+import json
 import math
 import os
 import sys
@@ -91,20 +92,45 @@ def screen(x, z):
     return int(p.x + region.x), int(p.y + region.y)
 
 
-def stroke(points):
-    window = view3d()[0]
-    pts = [screen(*p) for p in points]
-    window.event_simulate('MOUSEMOVE', 'NOTHING', x=pts[0][0], y=pts[0][1])
+def mouse(kind, value, at, **keys):
+    view3d()[0].event_simulate(kind, value, x=at[0], y=at[1], **keys)
+
+
+def click(at, button='LEFTMOUSE', **keys):
+    mouse('MOUSEMOVE', 'NOTHING', at)
     yield
-    window.event_simulate('LEFTMOUSE', 'PRESS', x=pts[0][0], y=pts[0][1])
+    mouse(button, 'PRESS', at, **keys)
     yield
-    for a, b in zip(pts, pts[1:]):
-        for k in range(1, 25):
-            window.event_simulate('MOUSEMOVE', 'NOTHING', x=a[0] + (b[0] - a[0]) * k // 24,
-                                  y=a[1] + (b[1] - a[1]) * k // 24)
-        yield
-    window.event_simulate('LEFTMOUSE', 'RELEASE', x=pts[-1][0], y=pts[-1][1])
+    mouse(button, 'RELEASE', at, **keys)
     yield
+
+
+def drag(a, b):
+    mouse('MOUSEMOVE', 'NOTHING', a)
+    yield
+    mouse('LEFTMOUSE', 'PRESS', a)
+    yield
+    for k in range(1, 13):
+        mouse('MOUSEMOVE', 'NOTHING', (a[0] + (b[0] - a[0]) * k // 12, a[1] + (b[1] - a[1]) * k // 12))
+    yield
+    mouse('LEFTMOUSE', 'RELEASE', b)
+    yield
+
+
+def key(name, **keys):
+    for value in ("PRESS", "RELEASE"):
+        mouse(name, value, screen(0.5, 1.5), **keys)
+    yield
+
+
+def stored(obj):
+    return json.loads(obj["sketch_quad"])
+
+
+def snapshot(name):
+    window, area, region = view3d()
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        bpy.ops.screen.screenshot_area(filepath=os.path.join(OUT, name + ".png"))
 
 
 def made():
@@ -129,26 +155,99 @@ def steps():
     look()
     yield
 
-    def start(quad, offset):
+    def start(quad, offset, edit=False):
         s = bpy.context.scene.sketch_quad
-        s.kind, s.quad, s.offset = 'PANEL', quad, offset
-        bpy.context.view_layer.objects.active = body
+        s.quad, s.offset = quad, offset
+        if not edit:
+            s.kind = 'PANEL'
+            bpy.context.view_layer.objects.active = body
         window, area, region = view3d()
         with bpy.context.temp_override(window=window, area=area, region=region):
-            bpy.ops.sketch_quad.draw('INVOKE_DEFAULT')
+            return bpy.ops.sketch_quad.draw('INVOKE_DEFAULT', edit=edit)
 
-    start(2.0, 8.0)
+    corners = [(-0.10, 1.10), (0.10, 1.10), (0.11, 1.33), (-0.11, 1.33)]
+    start(2.0, 0.8)
     yield
-    yield from stroke([(-0.10, 1.10), (0.10, 1.10), (0.11, 1.33), (0.0, 1.35), (-0.11, 1.33), (-0.10, 1.10)])
+    for c in corners:
+        yield from click(screen(*c))
+    check("no mesh before the outline is closed", not made())
+    yield from click(screen(*corners[0]))
+    check("clicking the first point closes and previews", len(made()) == 1 and all_quads(made()[0]))
+    obj = made()[0]
+
+    def points():
+        return stored(obj)["loops"][0]["points"]
+
+    check("four points stored", len(points()) == 4)
+    before = [v.co.copy() for v in obj.data.vertices]
+    yield from drag(screen(0.10, 1.10), screen(0.13, 1.08))
+    check("dragging a point moves it and the mesh", abs(points()[1][0] - 0.13) < 0.01
+          and [v.co for v in obj.data.vertices] != before)
+    yield from click(screen(0.0, 1.33))
+    check("clicking the line adds a point", len(points()) == 5)
+    top = next(i for i, p in enumerate(points()) if abs(p[0]) < 0.02 and p[2] > 1.25)
+    yield from drag(screen(points()[top][0], points()[top][2]), screen(0.0, 1.38))
+    check("the new point bends the curve", points()[top][2] > 1.36)
+    yield from click(screen(points()[top][0], points()[top][2]), button='RIGHTMOUSE')
+    check("right-click switches corner / smooth", stored(obj)["loops"][0]["sharp"][top] in (True, False))
+    yield from key('Z', ctrl=True)
+    check("ctrl+z takes it back", stored(obj)["loops"][0]["sharp"][top] is None)
+    yield from click(screen(points()[top][0], points()[top][2]), ctrl=True)
+    check("ctrl+click deletes the point", len(points()) == 4)
+    yield from key('Z', ctrl=True)
+    check("ctrl+z brings it back", len(points()) == 5)
+    snapshot("editing")
+    yield from key('RET')
+    check("enter finishes", bpy.context.view_layer.objects.active == obj and all_quads(obj))
+
+    kept = (len(obj.data.vertices), list(points()))
+    check("edit points starts", start(2.0, 0.8, edit=True) == {'RUNNING_MODAL'})
     yield
-    check("one closed stroke makes a panel of quads", len(made()) == 1 and all_quads(made()[0]))
-    start(2.5, 8.0)
+    yield from drag(screen(-0.11, 1.33), screen(-0.07, 1.30))
+    yield from key('ESC')
+    check("esc keeps the mesh as it was", (len(obj.data.vertices), points()) == kept and len(made()) == 1)
+    start(2.0, 0.8, edit=True)
     yield
-    for side in ([(-0.12, 1.04), (0.12, 1.04)], [(0.12, 1.04), (0.18, 0.80)], [(0.18, 0.80), (-0.18, 0.80)],
-                 [(-0.18, 0.80), (-0.12, 1.04)]):
-        yield from stroke(side)
+    yield from drag(screen(-0.11, 1.33), screen(-0.07, 1.30))
+    yield from key('RET')
+    check("edit then enter keeps the change", points() != kept[1] and len(made()) == 1)
+
+    # going on drawing a layer: with its row's pencil, a click away from the outline, its own numbers kept
+    bpy.ops.object.select_all(action='DESELECT')
+    bpy.context.view_layer.objects.active = body
+    bpy.context.scene.sketch_quad.quad = 5.0
+    window, area, region = view3d()
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        bpy.ops.sketch_quad.smooth.poll()
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        bpy.ops.sketch_quad.smooth()
+        bpy.context.view_layer.objects.active = body
+    smoothed = len(obj.data.vertices)
+    untouched = [v.co.copy() for v in obj.data.vertices]
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        bpy.ops.sketch_quad.draw('INVOKE_DEFAULT', layer=obj.name)
     yield
-    check("four strokes make a panel of quads", len(made()) == 2 and all_quads(made()[1]))
+    yield from key('RET')
+    check("open and enter without a change leaves the mesh alone", [v.co for v in obj.data.vertices] == untouched)
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        bpy.ops.sketch_quad.draw('INVOKE_DEFAULT', layer=obj.name)
+    yield
+    check("the layer's own quad size comes back", bpy.context.scene.sketch_quad.quad == 2.0)
+    had = len(points())
+    yield from click(screen(0.17, 1.20))
+    check("a click away from the outline draws it on to there",
+          len(points()) == had + 1 and any(abs(p[0] - 0.17) < 0.02 for p in points()))
+    yield from key('RET')
+    check("it is smooth again afterwards", len(obj.data.vertices) > smoothed * 0.7 and not obj.show_wire
+          and obj.get("sketch_quad_smooth") == 1 and len(made()) == 1)
+
+    start(2.5, 0.8)
+    yield
+    for c in [(-0.12, 1.04), (0.12, 1.04), (0.18, 0.80), (0.0, 0.76), (-0.18, 0.80)]:
+        yield from click(screen(*c))
+    yield from key('RET')
+    check("enter closes an open outline", len(made()) == 2 and all_quads(made()[1]))
     count = len(made()[1].data.polygons)
     bpy.context.scene.sketch_quad.quad = 4.0
     window, area, region = view3d()

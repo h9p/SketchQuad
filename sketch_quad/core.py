@@ -47,7 +47,7 @@ def resample(points, count):
     return out
 
 
-def corners_of(loop, how_many=4):
+def corners_of(loop, how_many=4, forced=()):
     """Indices of the sharpest turns of a closed loop, kept well apart; evenly spread where it has none."""
     n = len(loop)
     reach = max(2, n // 40)
@@ -56,7 +56,7 @@ def corners_of(loop, how_many=4):
         a = loop[i] - loop[i - reach]
         b = loop[(i + reach) % n] - loop[i]
         turn.append(a.angle(b, 0.0))
-    chosen = []
+    chosen = list(forced)
     apart = n // 8
     for i in sorted(range(n), key=lambda k: -turn[k]):
         if turn[i] < math.radians(30.0):

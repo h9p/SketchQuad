@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 
 id = "sketch_quad"
-version = "0.1.0"
+version = "0.6.0"
 name = "SketchQuad"
-tagline = "Draw on a body and get an editable quad mesh"
+tagline = "Click points on a body and get an editable quad mesh"
 maintainer = "h9p"
 type = "add-on"
 
